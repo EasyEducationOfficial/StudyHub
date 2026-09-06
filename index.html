@@ -1604,7 +1604,18 @@ $("adminExit").onclick=
 openAuth;
 
 
-$("logoutBtn").onclick=()=>{
+$("logoutBtn").onclick=async()=>{
+
+const user=currentStudent();
+
+// Record the student's logout time in Supabase before clearing local session.
+if(user?.id){
+  try{
+    await sb.rpc("student_logout",{p_student_id:String(user.id)});
+  }catch(e){
+    console.warn("Logout tracking RPC failed:",e);
+  }
+}
 
 localStorage.removeItem(
 "studyhub_user"
@@ -3113,6 +3124,26 @@ s.created_at
 new Date(s.created_at).toLocaleString()
 :
 "Unknown"
+}
+</div>
+
+<div class="muted">
+Last Login: ${
+(s.last_login || s.last_login_at || s.login_at)
+?
+new Date(s.last_login || s.last_login_at || s.login_at).toLocaleString()
+:
+"Never"
+}
+</div>
+
+<div class="muted">
+Last Logout: ${
+(s.last_logout || s.last_logout_at || s.logout_at)
+?
+new Date(s.last_logout || s.last_logout_at || s.logout_at).toLocaleString()
+:
+"Never"
 }
 </div>
 
