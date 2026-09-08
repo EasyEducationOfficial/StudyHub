@@ -954,6 +954,7 @@ Select a subject.
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://www.youtube.com/iframe_api"></script>
+<script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
 
 <script>
 
@@ -1101,12 +1102,26 @@ function driveId(url){
     return null;
 }
 
+function isM3u8Url(url){
+    try{
+        const raw=String(url||"").trim();
+        if(!raw)return false;
+        const u=new URL(raw);
+        return /\.m3u8(?:$|[?#])/i.test(u.pathname+u.search+u.hash);
+    }catch(e){
+        return false;
+    }
+}
+
 function videoType(video){
 
 if(video?.source==="drive") return "drive";
 if(video?.source==="youtube") return "youtube";
+if(video?.source==="m3u8") return "m3u8";
 
-return ytId(video?.url) ? "youtube" : (driveId(video?.url) ? "drive" : null);
+return ytId(video?.url) ? "youtube" :
+       (driveId(video?.url) ? "drive" :
+       (isM3u8Url(video?.url) ? "m3u8" : null));
 
 }
 
@@ -1213,7 +1228,8 @@ v.url||""
 
 source:
 v.source==="drive" ? "drive" :
-"youtube"
+       v.source==="m3u8" ? "m3u8" :
+       "youtube"
 
 })):[ ]
 
@@ -1821,6 +1837,9 @@ alt=""
 :
 d?
 `<div style="height:100%;display:flex;align-items:center;justify-content:center;font-size:42px">📁</div>`
+:
+type==="m3u8"?
+`<div style="height:100%;display:flex;align-items:center;justify-content:center;font-size:42px">📺</div>`
 :""
 }
 
@@ -1881,6 +1900,7 @@ view("videoView");
 
 let ytPlayer = null;
 let driveMedia = null;
+let hlsPlayer = null;
 let currentPlayerType = null;
 
 function resetPlayer(){
@@ -1896,6 +1916,11 @@ function resetPlayer(){
             driveMedia.load();
         }catch(e){}
         driveMedia = null;
+    }
+
+    if(hlsPlayer){
+        try{ hlsPlayer.destroy(); }catch(e){}
+        hlsPlayer = null;
     }
 
     currentPlayerType = null;
@@ -2000,6 +2025,77 @@ function openWatch(index){
         updatePlayButton();
         updateProgress();
 
+        return;
+    }
+
+    /* =========================
+       M3U8 / HLS PLAYER
+       ========================= */
+    if(type==="m3u8"){
+        currentPlayerType = "m3u8";
+
+        if(controls) controls.style.display="flex";
+        if(progressWrap) progressWrap.style.display="flex";
+        if(touchBlock) touchBlock.style.display="block";
+
+        const host = $("player");
+        const media = document.createElement("video");
+        media.id = "player";
+        media.setAttribute("playsinline","");
+        media.setAttribute("preload","metadata");
+        media.setAttribute("disablepictureinpicture","");
+        media.setAttribute("controlslist","nodownload noplaybackrate");
+        media.setAttribute("aria-label", video.title);
+        media.muted = false;
+        host.replaceWith(media);
+
+        driveMedia = media;
+
+        media.addEventListener("loadedmetadata",()=>{
+            updatePlayButton();
+            updateProgress();
+        });
+        media.addEventListener("durationchange",updateProgress);
+        media.addEventListener("timeupdate",updateProgress);
+        media.addEventListener("play",updatePlayButton);
+        media.addEventListener("pause",updatePlayButton);
+        media.addEventListener("ended",updatePlayButton);
+        media.addEventListener("volumechange",()=>{
+            $("muteBtn").textContent = media.muted ? "🔇" : "🔊";
+        });
+        media.addEventListener("error",()=>{
+            console.error("M3U8/HLS video could not be loaded.", media.error);
+            $("timeLabel").textContent="M3U8 video could not load";
+        });
+
+        const src = video.url;
+
+        // Safari/iOS and browsers with native HLS support.
+        if(media.canPlayType("application/vnd.apple.mpegurl")){
+            media.src = src;
+        }else if(window.Hls && Hls.isSupported()){
+            hlsPlayer = new Hls({
+                enableWorker:true,
+                lowLatencyMode:false
+            });
+            hlsPlayer.loadSource(src);
+            hlsPlayer.attachMedia(media);
+            hlsPlayer.on(Hls.Events.MANIFEST_PARSED,()=>{
+                media.play().catch(()=>{});
+            });
+            hlsPlayer.on(Hls.Events.ERROR,(event,data)=>{
+                if(data?.fatal){
+                    console.error("HLS fatal error:",data);
+                    $("timeLabel").textContent="M3U8 stream could not load";
+                }
+            });
+        }else{
+            $("timeLabel").textContent="This browser does not support HLS";
+        }
+
+        media.play().catch(()=>{});
+        updatePlayButton();
+        updateProgress();
         return;
     }
 
@@ -2753,6 +2849,7 @@ Video source
 <select id="videoSource">
 <option value="youtube">YouTube</option>
 <option value="drive">Google Drive</option>
+<option value="m3u8">M3U8 / HLS</option>
 </select>
 
 </div>
@@ -2766,7 +2863,7 @@ Video URL
 
 <input
 id="videoUrl"
-placeholder="https://youtube.com/watch?v=... "
+placeholder="YouTube / Drive / M3U8 URL"
 >
 
 </div>
@@ -2884,14 +2981,18 @@ let source=
 $("videoSource").value;
 
 let valid=
-source==="youtube" ? !!ytId(url) : !!driveId(url);
+source==="youtube" ? !!ytId(url) :
+source==="drive" ? !!driveId(url) :
+source==="m3u8" ? !!isM3u8Url(url) : false;
 
 if(!title||!valid){
 
 alert(
 source==="youtube"
 ? "Enter a video title and valid YouTube URL."
-: "Enter a video title and valid Google Drive URL."
+: source==="drive"
+? "Enter a video title and valid Google Drive URL."
+: "Enter a video title and valid M3U8 URL."
 );
 
 return;
@@ -2977,10 +3078,11 @@ return;
 
 let source=
 ytId(url) ? "youtube" :
-(driveId(url) ? "drive" : null);
+(driveId(url) ? "drive" :
+(isM3u8Url(url) ? "m3u8" : null));
 
 if(!source){
-alert("Enter a valid YouTube or Google Drive URL.");
+alert("Enter a valid YouTube, Google Drive, or M3U8 URL.");
 return;
 }
 
@@ -3613,11 +3715,11 @@ function formatTime(seconds){
 }
 
 function hasMedia(){
-    return currentPlayerType==="drive" && driveMedia;
+    return (currentPlayerType==="drive" || currentPlayerType==="m3u8") && driveMedia;
 }
 
 function updatePlayButton(){
-    if(currentPlayerType==="drive" && driveMedia){
+    if((currentPlayerType==="drive" || currentPlayerType==="m3u8") && driveMedia){
         $("playPauseBtn").textContent=driveMedia.paused ? "▶" : "⏸";
         return;
     }
@@ -3651,7 +3753,7 @@ function getCurrentTime(){
 function seekTo(seconds){
     seconds=Math.max(0,seconds);
 
-    if(currentPlayerType==="drive" && driveMedia){
+    if((currentPlayerType==="drive" || currentPlayerType==="m3u8") && driveMedia){
         try{ driveMedia.currentTime=seconds; }catch(e){}
         return;
     }
@@ -3679,7 +3781,7 @@ function stopControlEvent(e){
 $("playPauseBtn").onclick=function(e){
     stopControlEvent(e);
 
-    if(currentPlayerType==="drive" && driveMedia){
+    if((currentPlayerType==="drive" || currentPlayerType==="m3u8") && driveMedia){
         if(driveMedia.paused) driveMedia.play().catch(()=>{});
         else driveMedia.pause();
 
@@ -3712,7 +3814,7 @@ $("forward10Btn").onclick=function(e){
 $("muteBtn").onclick=function(e){
     stopControlEvent(e);
 
-    if(currentPlayerType==="drive" && driveMedia){
+    if((currentPlayerType==="drive" || currentPlayerType==="m3u8") && driveMedia){
         driveMedia.muted=!driveMedia.muted;
         $("muteBtn").textContent=driveMedia.muted ? "🔇" : "🔊";
         return;
