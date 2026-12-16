@@ -503,6 +503,9 @@ button,input{font:inherit}
 .thread-meta{text-align:right;flex:none}
 .thread-unread{display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 6px;border-radius:99px;background:#ef4444;color:#fff;font-size:11px;font-weight:800}
 .admin-chat-wrap{margin-top:18px}
+.student-presence{font-size:13px;margin-top:5px}
+.presence-online{color:#16a34a;font-weight:800}
+.presence-offline{color:#64748b;font-weight:700}
 @media(max-width:520px){
  .support-status{margin-left:0}
  .chat-card{min-height:58vh;height:65vh}
@@ -890,9 +893,7 @@ class="btn secondary">
 class="card hidden"
 style="margin-bottom:18px">
 
-<h2>
-Students
-</h2>
+<h2>Students</h2>
 
 <div id="students"></div>
 
@@ -1269,10 +1270,46 @@ normalize();
 
 
 /* =========================
+   STUDENT ONLINE PRESENCE
+========================= */
+let studentPresenceTimer = null;
+
+async function sendStudentHeartbeat(){
+  const user=currentStudent();
+  if(!user?.id) return;
+  const r=await sb.rpc("student_presence_heartbeat",{p_student_id:String(user.id)});
+  if(r.error) console.warn("Presence heartbeat failed:",r.error);
+}
+
+function startStudentPresence(){
+  if(studentPresenceTimer) clearInterval(studentPresenceTimer);
+  sendStudentHeartbeat();
+  studentPresenceTimer=setInterval(sendStudentHeartbeat,25000);
+}
+
+async function stopStudentPresence(){
+  if(studentPresenceTimer){
+    clearInterval(studentPresenceTimer);
+    studentPresenceTimer=null;
+  }
+  const user=currentStudent();
+  if(user?.id){
+    const r=await sb.rpc("student_presence_offline",{p_student_id:String(user.id)});
+    if(r.error) console.warn("Presence offline update failed:",r.error);
+  }
+}
+
+document.addEventListener("visibilitychange",()=>{
+  if(document.visibilityState==="visible" && currentStudent()) sendStudentHeartbeat();
+});
+
+/* =========================
    OPEN STUDENT
 ========================= */
 
 function openStudent(user){
+
+startStudentPresence();
 
 $("credit").classList.remove("hidden");
 
@@ -1623,6 +1660,8 @@ openAuth;
 $("logoutBtn").onclick=async()=>{
 
 const user=currentStudent();
+
+await stopStudentPresence();
 
 // Record the student's logout time in Supabase before clearing local session.
 if(user?.id){
@@ -3199,9 +3238,17 @@ r.data.students
 r.data.students:
 [];
 
+let presenceMap={};
+const presenceResult=await sb.rpc("admin_get_student_presence",{p_password:password});
+if(presenceResult.error){
+  console.warn("Could not load student online status:",presenceResult.error);
+}else if(presenceResult.data?.success && Array.isArray(presenceResult.data.presence)){
+  presenceResult.data.presence.forEach(p=>{presenceMap[String(p.student_id)]=p.last_seen;});
+}
 
 $("students").innerHTML=
 students.map(s=>`
+
 
 <div class="item" style="display:block">
 
@@ -3246,6 +3293,20 @@ Last Logout: ${
 new Date(s.last_logout || s.last_logout_at || s.logout_at).toLocaleString()
 :
 "Never"
+}
+</div>
+
+<div class="student-presence">
+${presenceMap[String(s.id)] && (Date.now()-new Date(presenceMap[String(s.id)]).getTime())<70000
+  ? '<span class="presence-online">● Online</span>'
+  : '<span class="presence-offline">● Offline</span>'}
+</div>
+
+<div class="muted">
+Last Online: ${
+presenceMap[String(s.id)]
+? new Date(presenceMap[String(s.id)]).toLocaleString()
+: "No activity recorded"
 }
 </div>
 
